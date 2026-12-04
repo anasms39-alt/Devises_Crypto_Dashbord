@@ -1,0 +1,41 @@
+# Environnements virtuels & dépendances Python (Backend FastAPI)
+.venv/
+venv/
+env/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Dépendances Node.js & builds Vite (Frontend React)
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+dist-ssr/
+.vite/
+frontend/.vite/
+*.local
+
+# Variables d'environnement et secrets (conserver les fichiers .env.example)
+.env
+.env.*
+backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Éditeurs / IDE & système (Windows / macOS)
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
