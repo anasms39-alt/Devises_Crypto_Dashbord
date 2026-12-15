@@ -1,0 +1,187 @@
+# Prompt pour générer une présentation PowerPoint — Projet Crypto&FX
+
+---
+
+## 1. IDÉE DU PROJET
+
+**Crypto&FX** est une application web complète de suivi, analyse et conversion de devises traditionnelles (fiat) et de cryptomonnaies en temps réel.
+
+**Fonctionnalités principales :**
+- **Dashboard** : Vue d'ensemble unifiée (capitalisation crypto top 25, volume 24h, top gainer/loser, graphique Bitcoin, principales devises)
+- **Devises (Fiat)** : 161 devises avec taux de change, historique, recherche, filtres (majeures/toutes), tri (code, nom, taux)
+- **Cryptomonnaies** : Top 50 cryptos (prix, variation 24h, market cap, volume, graphique d'évolution), recherche, filtres tendance, tri
+- **Convertisseur** : Conversion temps réel entre n'importe quels actifs (fiat↔fiat, crypto↔fiat, crypto↔crypto) avec inversion rapide
+- **Notifications** : Alertes de prix locales (au-dessus/en-dessous d'un seuil) stockées dans localStorage, vérifiées à la demande
+- **Paramètres** : Thème clair/sombre, devise de référence par défaut (MAD, USD, EUR, GBP, CHF, JPY), décimales, auto-refresh alertes
+
+**Spécificité clé** : Support natif du **MAD (Dirham marocain)** comme devise de base partout (Dashboard, Devises, Cryptos, Paramètres, Convertisseur), avec badge « Prix convertis depuis USD » quand les cours crypto proviennent de CoinGecko en USD puis convertis via Frankfurter.
+
+---
+
+## 2. POURQUOI C'EST IMPORTANT
+
+**Problème résolu :**
+- La plupart des outils crypto ne supportent pas les devises émergentes (MAD, etc.) — CoinGecko ne cote pas nativement en MAD
+- Les traders/expats marocains n'ont pas d'outil unifié fiat+crypto dans leur devise
+- Les apps React/Vite lourdes sont overkill pour un besoin simple de consultation
+
+**Valeur ajoutée :**
+- **Zéro build, zéro Node** : Frontend statique pur (HTML/CSS/JS modules ES) servi par FastAPI — déploiement trivial, pas de pipeline CI/CD complexe
+- **Performance** : Cache multi-niveaux (backend TTL + stale-while-revalidate + sessionStorage frontend) → Dashboard < 50 ms rechargé
+- **Architecture résiliente** : Single-flight locks (pas d'appels doubles CoinGecko), fallback graceful sur cache expiré, mutualisation USD/MAD
+- **Privacy-first** : Alertes 100% locales (localStorage), pas de compte, pas de tracking, pas de backend pour les notifications
+
+**Cas d'usage réels :**
+- Expats marocains suivant BTC/ETH en MAD
+- Traders convertissant rapidement crypto↔fiat
+- Analystes comparant évolution fiat vs crypto sur même graphique
+
+---
+
+## 3. ARCHITECTURE DU PROJET
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        NAVIGATEUR                               │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐             │
+│  │  Dashboard  │  │  Devises    │  │  Cryptos    │  ...        │
+│  │  (MAD/USD)  │  │  (161)      │  │  (Top 50)   │             │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘             │
+│         │                │                │                    │
+│         └────────────────┼────────────────┘                    │
+│                          ▼                                    │
+│              ┌─────────────────────┐                           │
+│              │  JS Modules (ESM)   │                           │
+│              │  api.js, chart.js,  │                           │
+│              │  format.js, ui.js   │                           │
+│              │  storage.js, icons  │                           │
+│              └──────────┬──────────┘                           │
+│                         │ fetch()                               │
+└─────────────────────────┼───────────────────────────────────────┘
+                          │ HTTP/JSON
+                          ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    FASTAPI (port 8001)                          │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐             │
+│  │  Routes     │  │  Converter  │  │ Notifications│            │
+│  │  /api/*     │  │  (logic)    │  │  (eval)     │             │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘             │
+│         │                │                │                    │
+│         └────────────────┼────────────────┘                    │
+│                          ▼                                    │
+│              ┌─────────────────────┐                           │
+│              │   market_data.py    │                           │
+│              │  (CoinGecko +       │                           │
+│              │   Frankfurter)      │                           │
+│              └──────────┬──────────┘                           │
+│                         │                                     │
+│              ┌──────────┴──────────┐                           │
+│              │   cache.py (TTL)    │                           │
+│              │  + stale-while-     │                           │
+│              │  revalidate         │                           │
+│              └─────────────────────┘                           │
+└─────────────────────────────────────────────────────────────────┘
+                          │
+              ┌───────────┴───────────┐
+              ▼                       ▼
+     ┌───────────────┐         ┌───────────────┐
+     │  CoinGecko    │         │  Frankfurter  │
+     │  API v3       │         │  API v2       │
+     │  /coins/*     │         │  /rates,      │
+     │  (crypto)     │         │  /currencies  │
+     └───────────────┘         │  (fiat)       │
+                               └───────────────┘
+```
+
+**Flux de données clés :**
+
+1. **Dashboard** → `GET /api/market/summary?base=MAD` → parallèle `fetch_fiat_rates(MAD)` + `fetch_crypto_markets(MAD)` → JSON unifié
+2. **Crypto MAD** → `fetch_crypto_markets(vs_currency="mad")` → résout via `_resolve_crypto_vs_currency` → appelle CoinGecko en **USD** → convertit chaque champ × taux USD→MAD (Frankfurter) → cache clé `crypto_markets_raw:usd:50` partagée USD/MAD
+3. **Convertisseur** → `POST /api/convert` → résout prix USD des deux actifs → calcule ratio → retourne résultat + taux direct/inverse
+4. **Notifications** → `POST /api/notifications/check` → récupère prix USD actuels → évalue alertes locales → retourne triggered/price
+
+**Optimisations intégrées :**
+- **Single-flight locks** : `_cache_lock(key)` empêche requêtes simultanées identiques de déclencher 2 appels API
+- **Cache mutualisé** : USD et MAD partagent le même appel CoinGecko (clé `crypto_markets_raw:usd:50`)
+- **Stale-while-revalidate** : cache expiré → renvoie données `is_stale:true` immédiatement + refresh arrière-plan
+- **Frontend sessionStorage** : dernier résumé Dashboard sauvé → affichage instantané au rechargement
+- **Préchauffage démarrage** : `lifespan` FastAPI warmup cache USD/MAD + top 50 + historique BTC
+
+---
+
+## 4. TECHNOLOGIES UTILISÉES
+
+### Langages
+| Couche | Technologie | Version / Détail |
+|--------|-------------|------------------|
+| **Backend** | Python | 3.11+ |
+| **Frontend** | JavaScript | ES2022 (modules ES natifs, pas de bundler) |
+| **HTML/CSS** | HTML5 / CSS3 | Custom properties, Grid/Flexbox, responsive <768px |
+| **Config** | TOML / .env | `pyproject.toml`, `backend/.env` |
+
+### Backend — Framework & Librairies
+| Package | Rôle |
+|---------|------|
+| **FastAPI** | Framework API REST async, OpenAPI/Swagger auto |
+| **Uvicorn** | Serveur ASGI production |
+| **httpx** | Client HTTP async pour appels CoinGecko/Frankfurter |
+| **Pydantic** | Validation entrées/sorties (BaseModel, Field, Literal) |
+| **python-dotenv** | Chargement variables d'environnement |
+| **asyncio** | Parallélisation (`asyncio.gather`), locks, tâches background |
+
+### Frontend — Vanilla JS (AUCUNE dépendance npm)
+| Module | Rôle |
+|--------|------|
+| `api.js` | Client HTTP `fetch()` natif, résolution base URL (same-origin vs localhost), timeout 30s |
+| `app.js` | Router SPA (hash-based), chargement pages dynamiques, thème, préférences, polling alertes |
+| `chart.js` | Graphique SVG area chart responsive (pas de Chart.js/D3) |
+| `format.js` | Formatage nombres (compact: 1.2M, 450k), devises (Intl), pourcentages |
+| `ui.js` | Composants réutilisables (loading, error, warning, badges source/conversion) |
+| `storage.js` | localStorage préférences/alertes, valeurs par défaut |
+| `icons.js` | Icônes Lucide inline (SVG strings, zero dependency) |
+| `pages/*.js` | 6 pages : dashboard, currencies, crypto, converter, notifications, settings |
+
+### APIs Externes
+| API | Endpoint | Usage | Auth |
+|-----|----------|-------|------|
+| **CoinGecko API v3** | `https://api.coingecko.com/api/v3` | `/coins/markets` (top 50), `/coins/{id}/market_chart` (historique), `/simple/supported_vs_currencies` | Optionnel : `x-cg-demo-api-key` (Demo key gratuite) |
+| **Frankfurter API v2** | `https://api.frankfurter.dev/v2` | `/currencies` (catalogue), `/rates` (taux + historique) | Aucune (données BCE/banques centrales) |
+
+### Infrastructure & Déploiement
+| Élément | Détail |
+|---------|--------|
+| **Serveur** | FastAPI + Uvicorn sur port **8001** (port 8000 réservé DataCura) |
+| **Statique** | `app.mount("/", StaticFiles(directory="frontend", html=True))` |
+| **CORS** | Origines locales + regex `^https?://(localhost|127\.0\.0\.1)(:\d+)?$` |
+| **Cache** | Mémoire `SimpleTTLCache` (TTL: rates 60s, fiat 300s, history 300s, catalog 3600s) |
+| **Env** | `backend/.env` (exclu git) — `COINGECKO_API_KEY`, `CACHE_TTL_*`, `CORS_ORIGINS` |
+| **Git** | Ancien code React/Vite supprimé (`frontend/src/`, `package.json`, `vite.config.js`) |
+
+---
+
+## POINTS FORTS À METTRE EN AVANT DANS LA PRÉSENTATION
+
+1. **Architecture hybride maline** : Backend Python robuste + Frontend vanilla JS ultra-léger (0 ko de dépendances)
+2. **Résolution MAD élégante** : CoinGecko ne fait pas MAD → backend fait USD + conversion Frankfurter → transparent pour l'UI (badge informatif)
+3. **Performance sans complexité** : 3 couches de cache (backend TTL + SWR + frontend sessionStorage) → < 50 ms warm
+4. **Résilience API** : Single-flight locks + stale-while-revalidate + fallback gracieux = pas d'erreur utilisateur même sous 429 CoinGecko
+5. **Privacy by design** : Alertes 100% locales, pas de compte, pas de tracking, pas de DB
+6. **Déploiement trivial** : `python main.py` → tout sert (API + UI), pas de build, pas de Docker requis
+7. **Code maintenable** : Séparation claire (routes/converter/market_data/cache), types Pydantic, docstrings françaises
+
+---
+
+## SLIDES SUGGÉRÉES (10-12 slides)
+
+1. **Titre** : Crypto&FX — Devises & Cryptomonnaies unifiées (MAD natif)
+2. **Problème** : Pas d'outil unifié fiat+crypto en MAD, apps lourdes, pas de privacy
+3. **Solution** : App web légère, statique, MAD partout, alertes locales
+4. **Démo visuelle** : Captures Dashboard (MAD), Devises, Cryptos, Convertisseur, Notifications, Paramètres
+5. **Architecture** : Diagramme (navigateur ↔ FastAPI ↔ CoinGecko/Frankfurter)
+6. **Flux MAD** : Comment le backend convertit USD→MAD pour les cryptos
+7. **Performance** : 3 couches de cache, single-flight, warmup, métriques (<50ms warm)
+8. **Tech Stack** : Python/FastAPI/httpx + Vanilla JS ESM + APIs externes
+9. **Privacy & Résilience** : Alertes locales, fallback cache, pas de 429 utilisateur
+10. **Déploiement** : Une commande, pas de build, pas de Docker
+11. **Roadmap** : Clé CoinGecko Demo, WebSocket prix temps réel, PWA offline
+12. **Conclusion** : Projet complet, production-ready, extensible

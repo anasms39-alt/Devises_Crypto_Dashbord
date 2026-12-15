@@ -1,9 +1,18 @@
+export function escapeHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function formatNumber(value, decimals = 2) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
     return '—';
   }
   const num = Number(value);
-  // Adapter automatiquement la précision pour les très petits montants ou taux
   let maxFrac = decimals;
   if (Math.abs(num) > 0 && Math.abs(num) < 0.01) {
     maxFrac = 6;

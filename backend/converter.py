@@ -49,7 +49,9 @@ async def _resolve_usd_value(asset_id: str, asset_type: str) -> dict[str, Any]:
 
     # clean_type == "crypto"
     coin_id = asset_id.lower().strip()
-    crypto_data = await fetch_crypto_markets(vs_currency="usd", limit=100)
+    # limit=50 : même clé de cache que le Dashboard et le catalogue /api/assets,
+    # ce qui évite un appel CoinGecko supplémentaire (et donc des erreurs 429).
+    crypto_data = await fetch_crypto_markets(vs_currency="usd", limit=50)
     match = next(
         (item for item in crypto_data["items"] if item["id"] == coin_id or item["symbol"].lower() == coin_id),
         None,

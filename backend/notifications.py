@@ -32,7 +32,8 @@ async def evaluate_alerts(alerts: list[dict[str, Any]]) -> dict[str, Any]:
 
     if needs_crypto:
         try:
-            crypto_data = await fetch_crypto_markets(vs_currency="usd", limit=100)
+            # limit=50 : partage le cache du Dashboard et du convertisseur.
+            crypto_data = await fetch_crypto_markets(vs_currency="usd", limit=50)
             for item in crypto_data["items"]:
                 if item.get("current_price") is not None:
                     crypto_prices_map[item["id"]] = float(item["current_price"])

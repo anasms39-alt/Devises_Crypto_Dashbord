@@ -16,11 +16,13 @@ elif (_ROOT_DIR / ".env").exists():
 
 class Settings:
     BACKEND_HOST: str = os.getenv("BACKEND_HOST", "127.0.0.1")
-    BACKEND_PORT: int = int(os.getenv("BACKEND_PORT", "8000"))
+    BACKEND_PORT: int = int(os.getenv("BACKEND_PORT", "8001"))
     CORS_ORIGINS: list[str] = [
         origin.strip()
         for origin in os.getenv(
-            "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+            "CORS_ORIGINS",
+            "http://localhost:8001,http://127.0.0.1:8001,"
+            "http://localhost:5500,http://127.0.0.1:5500",
         ).split(",")
         if origin.strip()
     ]
@@ -34,6 +36,7 @@ class Settings:
     ).rstrip("/")
 
     CACHE_TTL_RATES_SECONDS: int = int(os.getenv("CACHE_TTL_RATES_SECONDS", "60"))
+    CACHE_TTL_FIAT_SECONDS: int = int(os.getenv("CACHE_TTL_FIAT_SECONDS", "300"))
     CACHE_TTL_HISTORY_SECONDS: int = int(os.getenv("CACHE_TTL_HISTORY_SECONDS", "300"))
     CACHE_TTL_CATALOG_SECONDS: int = int(os.getenv("CACHE_TTL_CATALOG_SECONDS", "3600"))
     REQUEST_TIMEOUT_SECONDS: float = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "12.0"))

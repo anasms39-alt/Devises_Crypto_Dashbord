@@ -1,5 +1,6 @@
 """Routes REST de l'API Crypto&FX."""
 
+import asyncio
 from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -59,8 +60,20 @@ async def get_market_summary(base: str = Query("USD", min_length=3, max_length=5
     crypto_section = None
     crypto_error = None
 
-    try:
-        fiat_data = await fetch_fiat_rates(base=base_code)
+    # Les deux sources sont interrogées en parallèle : le Dashboard n'attend plus
+    # la fin des devises avant de commencer les cryptomonnaies.
+    fiat_result, crypto_result = await asyncio.gather(
+        fetch_fiat_rates(base=base_code),
+        fetch_crypto_markets(vs_currency=base_code.lower(), limit=50),
+        return_exceptions=True,
+    )
+
+    if isinstance(fiat_result, BaseException):
+        if not isinstance(fiat_result, MarketDataError):
+            raise fiat_result
+        fiat_error = {"code": fiat_result.error_code, "message": fiat_result.message}
+    else:
+        fiat_data = fiat_result
         major_codes = ["EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "MAD"]
         featured_fiat = [r for r in fiat_data["rates"] if r["code"] in major_codes and r["code"] != base_code]
         fiat_section = {
@@ -73,12 +86,13 @@ async def get_market_summary(base: str = Query("USD", min_length=3, max_length=5
             "total_currencies": len(fiat_data["rates"]),
             "featured": featured_fiat[:6],
         }
-    except MarketDataError as exc:
-        fiat_error = {"code": exc.error_code, "message": exc.message}
 
-    try:
-        vs_curr = base_code.lower() if base_code in ("USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD") else "usd"
-        crypto_data = await fetch_crypto_markets(vs_currency=vs_curr, limit=50)
+    if isinstance(crypto_result, BaseException):
+        if not isinstance(crypto_result, MarketDataError):
+            raise crypto_result
+        crypto_error = {"code": crypto_result.error_code, "message": crypto_result.message}
+    else:
+        crypto_data = crypto_result
         items = crypto_data["items"]
         total_market_cap = sum(c["market_cap"] or 0 for c in items[:25])
         total_volume_24h = sum(c["total_volume"] or 0 for c in items[:25])
@@ -93,6 +107,9 @@ async def get_market_summary(base: str = Query("USD", min_length=3, max_length=5
             "fetched_at": crypto_data["fetched_at"],
             "is_stale": crypto_data["is_stale"],
             "warning": crypto_data["warning"],
+            "converted_from": crypto_data.get("converted_from"),
+            "conversion_rate": crypto_data.get("conversion_rate"),
+            "conversion_source": crypto_data.get("conversion_source"),
             "stats": {
                 "tracked_count": len(items),
                 "total_market_cap": total_market_cap,
@@ -102,8 +119,6 @@ async def get_market_summary(base: str = Query("USD", min_length=3, max_length=5
             },
             "featured": items[:6],
         }
-    except MarketDataError as exc:
-        crypto_error = {"code": exc.error_code, "message": exc.message}
 
     if fiat_section is None and crypto_section is None:
         raise HTTPException(
